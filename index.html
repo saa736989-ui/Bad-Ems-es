@@ -1,0 +1,451 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Bad Ems Open World Simulator</title>
+  <style>
+    * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+    body {
+      margin: 0;
+      background: #101418;
+      color: #f2f5f8;
+      font-family: system-ui, -apple-system, sans-serif;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+    }
+    #hud {
+      position: fixed;
+      top: 10px;
+      left: 10px;
+      right: 10px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      pointer-events: none;
+      z-index: 10;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .badge {
+      background: rgba(16, 20, 24, 0.82);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      padding: 6px 12px;
+      border-radius: 10px;
+      font-size: 13px;
+      backdrop-filter: blur(6px);
+    }
+    #dialogue {
+      position: fixed;
+      top: 56px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: min(92vw, 560px);
+      background: rgba(18, 22, 28, 0.92);
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      border-radius: 12px;
+      padding: 10px 14px;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      z-index: 12;
+      font-size: 13px;
+    }
+    #avatar {
+      width: 44px;
+      height: 44px;
+      border-radius: 50%;
+      background: #2b3440;
+      display: grid;
+      place-items: center;
+      font-weight: 700;
+      flex-shrink: 0;
+      border: 2px solid #7aa2f7;
+    }
+    canvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+      touch-action: none;
+    }
+    #controls {
+      position: fixed;
+      bottom: 14px;
+      left: 14px;
+      right: 14px;
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-end;
+      pointer-events: none;
+      z-index: 15;
+    }
+    .pad {
+      display: grid;
+      grid-template-columns: repeat(3, 56px);
+      grid-template-rows: repeat(2, 56px);
+      gap: 6px;
+      pointer-events: auto;
+    }
+    .actions {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      pointer-events: auto;
+    }
+    button.ctrl {
+      background: rgba(24, 30, 38, 0.88);
+      color: #fff;
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      border-radius: 12px;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      touch-action: none;
+    }
+    button.ctrl:active, button.ctrl.active {
+      background: #3b82f6;
+      border-color: #93c5fd;
+    }
+    .enter-btn {
+      padding: 12px 16px;
+      background: rgba(16, 185, 129, 0.9);
+      color: #062118;
+      border: none;
+      border-radius: 12px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+  <div id="hud">
+    <div class="badge" id="modeBadge">Mode: On Foot</div>
+    <div class="badge" id="speedBadge">Speed: 0 km/h</div>
+    <div class="badge">Bad Ems - Lahn River Sim</div>
+  </div>
+
+  <div id="dialogue">
+    <div id="avatar">P1</div>
+    <div>
+      <div id="speaker" style="font-weight:700; margin-bottom:2px;">Character 1</div>
+      <div id="line">Walk up to the black 4-door Ford Fiesta and press E / Enter Car.</div>
+    </div>
+  </div>
+
+  <canvas id="game"></canvas>
+
+  <div id="controls">
+    <div class="pad">
+      <div></div>
+      <button class="ctrl" data-key="up">W</button>
+      <div></div>
+      <button class="ctrl" data-key="left">A</button>
+      <button class="ctrl" data-key="down">S</button>
+      <button class="ctrl" data-key="right">D</button>
+    </div>
+    <div class="actions">
+      <button class="ctrl" id="talkBtn" style="padding:10px 14px;">Talk (T)</button>
+      <button class="enter-btn" id="enterBtn">Enter / Exit (E)</button>
+    </div>
+  </div>
+
+  <script>
+    const canvas = document.getElementById("game");
+    const ctx = canvas.getContext("2d");
+
+    const modeBadge = document.getElementById("modeBadge");
+    const speedBadge = document.getElementById("speedBadge");
+    const avatarEl = document.getElementById("avatar");
+    const speakerEl = document.getElementById("speaker");
+    const lineEl = document.getElementById("line");
+
+    const world = { width: 2200, height: 1500, riverX: 1050, riverWidth: 220 };
+    const bridge = { x: world.riverX - 30, y: 640, w: world.riverWidth + 60, h: 220 };
+
+    const buildings = [
+      { x: 320, y: 260, w: 280, h: 160, label: "Kurhaus Area", color: "#d8cfc2" },
+      { x: 340, y: 980, w: 260, h: 170, label: "Romerstrasse", color: "#c9b8a3" },
+      { x: 1440, y: 280, w: 300, h: 170, label: "Therme Zone", color: "#b7ccd6" },
+      { x: 1460, y: 960, w: 280, h: 170, label: "Old Town", color: "#cbbba7" }
+    ];
+
+    const player = { x: 820, y: 740, radius: 14, speed: 210, angle: 0, inCar: false };
+
+    const car = {
+      x: 890, y: 740,
+      w: 76, h: 40, // 4-door Ford Fiesta proportions
+      angle: 0,
+      speed: 0,
+      maxSpeed: 390,
+      accel: 540,
+      brake: 650,
+      drag: 0.975
+    };
+
+    const npc = { x: 1360, y: 740, radius: 15, name: "Character 2" };
+
+    const dialogues = [
+      { id: "P1", speaker: "Character 1", text: "Black 4-door Ford Fiesta is parked right here. Hop in and cross the Lahn bridge." },
+      { id: "P2", speaker: "Character 2", text: "Wait at the bridge! We can test the route toward Kurhaus and Therme Zone." }
+    ];
+    let dlgIndex = 0;
+
+    const input = { up: false, down: false, left: false, right: false };
+
+    function resize() {
+      canvas.width = window.innerWidth * devicePixelRatio;
+      canvas.height = window.innerHeight * devicePixelRatio;
+      ctx.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0);
+    }
+    window.addEventListener("resize", resize);
+    resize();
+
+    function cycleDialogue() {
+      dlgIndex = (dlgIndex + 1) % dialogues.length;
+      const d = dialogues[dlgIndex];
+      avatarEl.textContent = d.id;
+      speakerEl.textContent = d.speaker;
+      lineEl.textContent = d.text;
+    }
+
+    function toggleCar() {
+      const dist = Math.hypot(player.x - car.x, player.y - car.y);
+      if (!player.inCar && dist < 95) {
+        player.inCar = true;
+      } else if (player.inCar) {
+        player.inCar = false;
+        player.x = car.x + Math.cos(car.angle + Math.PI / 2) * 44;
+        player.y = car.y + Math.sin(car.angle + Math.PI / 2) * 44;
+      }
+      modeBadge.textContent = player.inCar ? "Mode: Ford Fiesta" : "Mode: On Foot";
+    }
+
+    window.addEventListener("keydown", (e) => {
+      const k = e.key.toLowerCase();
+      if (k === "w" || e.key === "ArrowUp") input.up = true;
+      if (k === "s" || e.key === "ArrowDown") input.down = true;
+      if (k === "a" || e.key === "ArrowLeft") input.left = true;
+      if (k === "d" || e.key === "ArrowRight") input.right = true;
+      if (k === "e") toggleCar();
+      if (k === "t") cycleDialogue();
+    });
+
+    window.addEventListener("keyup", (e) => {
+      const k = e.key.toLowerCase();
+      if (k === "w" || e.key === "ArrowUp") input.up = false;
+      if (k === "s" || e.key === "ArrowDown") input.down = false;
+      if (k === "a" || e.key === "ArrowLeft") input.left = false;
+      if (k === "d" || e.key === "ArrowRight") input.right = false;
+    });
+
+    document.querySelectorAll("button.ctrl[data-key]").forEach((btn) => {
+      const key = btn.dataset.key;
+      const set = (val) => (e) => { e.preventDefault(); input[key] = val; btn.classList.toggle("active", val); };
+      btn.addEventListener("pointerdown", set(true));
+      btn.addEventListener("pointerup", set(false));
+      btn.addEventListener("pointerleave", set(false));
+      btn.addEventListener("pointercancel", set(false));
+    });
+
+    document.getElementById("enterBtn").addEventListener("click", toggleCar);
+    document.getElementById("talkBtn").addEventListener("click", cycleDialogue);
+
+    function pointOnBridge(x, y) {
+      return x >= bridge.x && x <= bridge.x + bridge.w && y >= bridge.y && y <= bridge.y + bridge.h;
+    }
+
+    function inRiver(x, y) {
+      return x >= world.riverX && x <= world.riverX + world.riverWidth && !pointOnBridge(x, y);
+    }
+
+    function clampWorld(obj, pad = 20) {
+      obj.x = Math.max(pad, Math.min(world.width - pad, obj.x));
+      obj.y = Math.max(pad, Math.min(world.height - pad, obj.y));
+    }
+
+    function update(dt) {
+      if (!player.inCar) {
+        let vx = (input.right ? 1 : 0) - (input.left ? 1 : 0);
+        let vy = (input.down ? 1 : 0) - (input.up ? 1 : 0);
+        if (vx || vy) {
+          const len = Math.hypot(vx, vy);
+          vx /= len; vy /= len;
+          const prevX = player.x, prevY = player.y;
+          player.x += vx * player.speed * dt;
+          player.y += vy * player.speed * dt;
+          player.angle = Math.atan2(vy, vx);
+          clampWorld(player);
+          if (inRiver(player.x, player.y)) { player.x = prevX; player.y = prevY; }
+        }
+        speedBadge.textContent = "Speed: 0 km/h";
+      } else {
+        const steer = (input.right ? 1 : 0) - (input.left ? 1 : 0);
+        if (input.up) car.speed += car.accel * dt;
+        else if (input.down) car.speed -= car.brake * dt;
+        else car.speed *= Math.pow(car.drag, dt * 60);
+
+        car.speed = Math.max(-140, Math.min(car.maxSpeed, car.speed));
+        if (Math.abs(car.speed) > 8) {
+          const dir = car.speed >= 0 ? 1 : -1;
+          car.angle += steer * 2.5 * dir * dt;
+        }
+
+        const prevX = car.x, prevY = car.y;
+        car.x += Math.cos(car.angle) * car.speed * dt;
+        car.y += Math.sin(car.angle) * car.speed * dt;
+        clampWorld(car, 50);
+
+        if (inRiver(car.x, car.y)) {
+          car.x = prevX;
+          car.y = prevY;
+          car.speed *= -0.35;
+        }
+        player.x = car.x;
+        player.y = car.y;
+        speedBadge.textContent = `Speed: ${Math.round(Math.abs(car.speed) * 0.28)} km/h`;
+      }
+    }
+
+    function drawFordFiesta(c) {
+      ctx.save();
+      ctx.translate(c.x, c.y);
+      ctx.rotate(c.angle);
+
+      // Shadow
+      ctx.fillStyle = "rgba(0,0,0,0.35)";
+      ctx.fillRect(-c.w / 2 + 4, -c.h / 2 + 5, c.w, c.h);
+
+      // Black 4-door body
+      ctx.fillStyle = "#14171c";
+      ctx.beginPath();
+      ctx.roundRect(-c.w / 2, -c.h / 2, c.w, c.h, 8);
+      ctx.fill();
+
+      // Cabin / glass
+      ctx.fillStyle = "#2b3644";
+      ctx.beginPath();
+      ctx.roundRect(-c.w / 2 + 16, -c.h / 2 + 6, c.w - 34, c.h - 12, 5);
+      ctx.fill();
+
+      // 4 door seams
+      ctx.strokeStyle = "#48525e";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(-2, -c.h / 2 + 2); ctx.lineTo(-2, c.h / 2 - 2);
+      ctx.moveTo(14, -c.h / 2 + 2); ctx.lineTo(14, c.h / 2 - 2);
+      ctx.stroke();
+
+      // Headlights
+      ctx.fillStyle = "#fef08a";
+      ctx.fillRect(c.w / 2 - 5, -c.h / 2 + 5, 5, 8);
+      ctx.fillRect(c.w / 2 - 5, c.h / 2 - 13, 5, 8);
+
+      // Taillights
+      ctx.fillStyle = "#ef4444";
+      ctx.fillRect(-c.w / 2, -c.h / 2 + 6, 4, 8);
+      ctx.fillRect(-c.w / 2, c.h / 2 - 14, 4, 8);
+
+      ctx.restore();
+    }
+
+    function draw() {
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const camX = Math.max(0, Math.min(world.width - vw, player.x - vw / 2));
+      const camY = Math.max(0, Math.min(world.height - vh, player.y - vh / 2));
+
+      ctx.fillStyle = "#3f5e45";
+      ctx.fillRect(0, 0, vw, vh);
+
+      ctx.save();
+      ctx.translate(-camX, -camY);
+
+      // Roads
+      ctx.fillStyle = "#2b3038";
+      ctx.fillRect(0, 680, world.width, 140);
+      ctx.fillRect(720, 0, 120, world.height);
+      ctx.fillRect(1560, 0, 120, world.height);
+
+      // Lane markings
+      ctx.strokeStyle = "#eab308";
+      ctx.setLineDash([18, 18]);
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(0, 750);
+      ctx.lineTo(world.width, 750);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Lahn River
+      ctx.fillStyle = "#2563eb";
+      ctx.fillRect(world.riverX, 0, world.riverWidth, world.height);
+
+      // Bridge
+      ctx.fillStyle = "#4b5563";
+      ctx.fillRect(bridge.x, bridge.y, bridge.w, bridge.h);
+      ctx.strokeStyle = "#9ca3af";
+      ctx.lineWidth = 4;
+      ctx.strokeRect(bridge.x, bridge.y, bridge.w, bridge.h);
+
+      // Buildings
+      for (const b of buildings) {
+        ctx.fillStyle = b.color;
+        ctx.fillRect(b.x, b.y, b.w, b.h);
+        ctx.strokeStyle = "#1f2937";
+        ctx.lineWidth = 2;
+        ctx.strokeRect(b.x, b.y, b.w, b.h);
+        ctx.fillStyle = "#111827";
+        ctx.font = "600 15px sans-serif";
+        ctx.fillText(b.label, b.x + 14, b.y + 28);
+      }
+
+      // NPC (Character 2)
+      ctx.fillStyle = "#f59e0b";
+      ctx.beginPath();
+      ctx.arc(npc.x, npc.y, npc.radius, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#fff";
+      ctx.font = "12px sans-serif";
+      ctx.fillText("Char 2", npc.x - 20, npc.y - 22);
+
+      // Car
+      drawFordFiesta(car);
+
+      // Player (when on foot)
+      if (!player.inCar) {
+        ctx.fillStyle = "#38bdf8";
+        ctx.beginPath();
+        ctx.arc(player.x, player.y, player.radius, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = "#0f172a";
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      }
+
+      // Enter prompt
+      const dist = Math.hypot(player.x - car.x, player.y - car.y);
+      if (!player.inCar && dist < 95) {
+        ctx.fillStyle = "rgba(0,0,0,0.75)";
+        ctx.fillRect(car.x - 58, car.y - 46, 116, 24);
+        ctx.fillStyle = "#34d399";
+        ctx.font = "12px sans-serif";
+        ctx.fillText("Press E / Enter", car.x - 46, car.y - 30);
+      }
+
+      ctx.restore();
+    }
+
+    let last = performance.now();
+    function loop(now) {
+      const dt = Math.min(0.05, (now - last) / 1000);
+      last = now;
+      update(dt);
+      draw();
+      requestAnimationFrame(loop);
+    }
+    requestAnimationFrame(loop);
+  </script>
+</body>
+</html>
